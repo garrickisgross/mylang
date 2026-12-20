@@ -1,3 +1,7 @@
-fn main() {
-    return 0
+
+fn main() -> int {
+    int x = 20
+    int y = 30
+
+    return x + y
 }

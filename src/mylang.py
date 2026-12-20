@@ -1,9 +1,10 @@
 from argparser.argparser import get_args
+from lexer.lexer import Lexer
 
 
 def main():
     args = get_args()
-    print(args)
+    
 
 
 if __name__ == "__main__":
