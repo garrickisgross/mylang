@@ -6,7 +6,7 @@ program = function { function }
 
 function = "fn" identifier "(" [ parameters ] ")" "->" type block
 
-parameters = parameter "," parameter
+parameters = parameter { "," parameter }
 
 parameter = type identifier
 
