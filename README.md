@@ -1,10 +1,10 @@
-# Mylang a simple language 
+# Mylang: a simple language 
 
 ## Current Language Spec
 ```
 program = function { function }
 
-function = "fn" identifier "(" [ parameters ] ")" "->" type block
+function = "fn" identifier "(" [ parameters ] ")" "->" return_type block
 
 parameters = parameter { "," parameter }
 
@@ -22,9 +22,17 @@ factor = identifier | number | "(" expression ")"
 
 declaration = type identifier "=" expression
 
-return_statement = "return" expression
+return_statement = "return" [ expression ]
 
-type = "int" | "None"
+return_type = type | "none"
 
+type = "int"
 
+identifier = (letter | "_") { letter | digit | "_"}
+
+number = digit { digit }
+
+letter = "a"..."z" | "A"..."Z"
+
+digit = "0"..."9"
 ```
