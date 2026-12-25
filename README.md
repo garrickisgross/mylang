@@ -2,7 +2,7 @@
 
 ## Current Language Spec
 ```
-program = function { function }
+program = { declaration | function }
 
 function = "fn" identifier "(" [ parameters ] ")" "->" return_type block
 
