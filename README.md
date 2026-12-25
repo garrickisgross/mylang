@@ -36,3 +36,12 @@ letter = "a"..."z" | "A"..."Z"
 
 digit = "0"..."9"
 ```
+
+## Current Semantic Limitations
+
+- Global variables must be declared before they are referenced.
+- Shadowing is permitted, but redeclaration within the same scope is prohibited.
+- Function parameters and local variables share a scope.
+- Unreachable statements are permitted but still semantically validated.
+- Every program requires a parameterless main function.
+- An analyzer instance is intended for a single analysis pass. Its symbol tables are not reset between calls to analyze().
