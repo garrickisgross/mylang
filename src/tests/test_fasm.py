@@ -688,6 +688,29 @@ class TestFasmInstructions(unittest.TestCase):
             codegen.generate_instruction(fn.instructions[0])
 
 
+def checked_exit_status(returncode: int) -> int:
+    if returncode < 0:
+        raise AssertionError(
+            f"Native program terminated by signal {-returncode}"
+        )
+    return returncode
+
+
+class TestNativeExitStatus(unittest.TestCase):
+    def test_normal_exit_status_is_preserved(self):
+        for status in (0, 1, 42, 245, 255):
+            with self.subTest(status=status):
+                self.assertEqual(checked_exit_status(status), status)
+
+    def test_signal_termination_is_rejected(self):
+        for signal_number in (8, 9, 11):
+            with self.subTest(signal=signal_number):
+                with self.assertRaisesRegex(
+                    AssertionError, f"terminated by signal {signal_number}"
+                ):
+                    checked_exit_status(-signal_number)
+
+
 @unittest.skipUnless(
     shutil.which("fasm") is not None,
     "FASM is unavailable",
@@ -725,7 +748,7 @@ class TestNativeExecution(unittest.TestCase):
                 capture_output=True,
                 timeout=10,
             )
-            return executed.returncode & 0xff
+            return checked_exit_status(executed.returncode)
 
     def integer_main(self, expression: str) -> str:
         return f"fn main() -> int {{ return {expression} }}"
