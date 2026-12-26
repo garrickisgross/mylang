@@ -20,9 +20,17 @@ class Constant:
 class Variable:
     value: str
 
+    @property
+    def name(self) -> str:
+        return self.value
+
 @dataclass
 class Temporary:
     id: int
+
+    @property
+    def name(self) -> str:
+        return f"%t_{self.id}"
 
 Operand = Constant | Variable | Temporary
 

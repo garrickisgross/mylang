@@ -1,6 +1,6 @@
 
 from parser.ast import ASTNode
-from .types import Opcode, IRProgram, IRFunction, IRGlobal, Variable, Constant, Instruction
+from .types import Opcode, IRProgram, IRFunction, IRGlobal, Variable, Constant, Instruction, Temporary, Operand
 from semantics.types import FunctionType, INT, NONE
 from semantics.scope import Symbol
 from errors import *
@@ -16,10 +16,10 @@ class Lower:
         self.symbol_map: dict[Symbol, Variable] = {}
         self.global_values: dict[Symbol, Constant] = {}
 
-    def new_temp(self) -> Variable:
-        name = f"t{self.temp_counter}"
+    def new_temp(self) -> Temporary:
+        temp = Temporary(self.temp_counter)
         self.temp_counter += 1
-        return Variable(name)
+        return temp
 
     def register_variable(self, symbol: Symbol) -> Variable:
         name = f"{symbol.name}_{self.var_counter}"
@@ -119,7 +119,7 @@ class Lower:
 
         self.program.functions.append(function)
 
-    def lower_expression(self, ast: ASTNode) -> Variable | Constant:
+    def lower_expression(self, ast: ASTNode) -> Operand:
         match ast.type:
             case "literal":
                 return Constant(int(ast.value.value))
