@@ -44,7 +44,6 @@ def get_args():
                 description="A compiler for mylang (a language developed by me for learning purposes)")
     
     parser.add_argument("files", type=valid_extension(".my"), nargs="*", help="Files to compile into output")
-    parser.add_argument("-o", "--output", type=str, help="Name of the output file", default="main")
 
     parser.add_argument(
         "--test", 

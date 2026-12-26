@@ -16,7 +16,7 @@ class Opcode(Enum):
 class Constant:
     value: int
 
-@dataclass
+@dataclass(frozen=True)
 class Variable:
     value: str
 
@@ -24,7 +24,7 @@ class Variable:
     def name(self) -> str:
         return self.value
 
-@dataclass
+@dataclass(frozen=True)
 class Temporary:
     id: int
 

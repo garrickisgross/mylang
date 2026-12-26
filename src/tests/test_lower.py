@@ -12,6 +12,7 @@ from lower.types import (
     IRProgram,
     Instruction,
     Opcode,
+    Temporary,
     Variable,
 )
 from parser.ast import ASTNode
@@ -121,13 +122,13 @@ class TestLoweringPipeline(unittest.TestCase):
                     [
                         Instruction(
                             Opcode.ADD,
-                            Variable("t0"),
+                            Temporary(0),
                             [Variable("a_1"), Variable("b_2")],
                         ),
                         Instruction(
                             Opcode.COPY,
                             Variable("result_3"),
-                            [Variable("t0")],
+                            [Temporary(0)],
                         ),
                         Instruction(
                             Opcode.RETURN,
@@ -149,28 +150,28 @@ class TestLoweringPipeline(unittest.TestCase):
                     [
                         Instruction(
                             Opcode.ADD,
-                            Variable("t1"),
+                            Temporary(1),
                             [Variable("x_0"), Variable("y_4")],
                         ),
                         Instruction(
                             Opcode.MUL,
-                            Variable("t2"),
-                            [Variable("t1"), Constant(2)],
+                            Temporary(2),
+                            [Temporary(1), Constant(2)],
                         ),
                         Instruction(
                             Opcode.DIV,
-                            Variable("t3"),
+                            Temporary(3),
                             [Constant(4), Constant(2)],
                         ),
                         Instruction(
                             Opcode.SUB,
-                            Variable("t4"),
-                            [Variable("t2"), Variable("t3")],
+                            Temporary(4),
+                            [Temporary(2), Temporary(3)],
                         ),
                         Instruction(
                             Opcode.COPY,
                             Variable("result_5"),
-                            [Variable("t4")],
+                            [Temporary(4)],
                         ),
                         Instruction(
                             Opcode.RETURN,
@@ -281,11 +282,11 @@ class TestGlobalLowering(unittest.TestCase):
             [
                 Instruction(
                     Opcode.ADD,
-                    Variable("t0"),
+                    Temporary(0),
                     [Variable("second_1"), Constant(3)],
                 ),
                 Instruction(
-                    Opcode.COPY, Variable("local_2"), [Variable("t0")]
+                    Opcode.COPY, Variable("local_2"), [Temporary(0)]
                 ),
                 Instruction(
                     Opcode.RETURN, None, [Variable("local_2")]
@@ -343,15 +344,15 @@ class TestFunctionLowering(unittest.TestCase):
             [
                 Instruction(
                     Opcode.DIV,
-                    Variable("t0"),
+                    Temporary(0),
                     [Variable("second_1"), Variable("third_2")],
                 ),
                 Instruction(
                     Opcode.SUB,
-                    Variable("t1"),
-                    [Variable("first_0"), Variable("t0")],
+                    Temporary(1),
+                    [Variable("first_0"), Temporary(0)],
                 ),
-                Instruction(Opcode.RETURN, None, [Variable("t1")]),
+                Instruction(Opcode.RETURN, None, [Temporary(1)]),
             ],
         )
 
@@ -466,15 +467,15 @@ class TestLocalDeclarationLowering(unittest.TestCase):
             [
                 Instruction(
                     Opcode.MUL,
-                    Variable("t0"),
+                    Temporary(0),
                     [Constant(3), Constant(4)],
                 ),
                 Instruction(
                     Opcode.ADD,
-                    Variable("t1"),
-                    [Constant(2), Variable("t0")],
+                    Temporary(1),
+                    [Constant(2), Temporary(0)],
                 ),
-                Instruction(Opcode.COPY, Variable("result_0"), [Variable("t1")]),
+                Instruction(Opcode.COPY, Variable("result_0"), [Temporary(1)]),
                 Instruction(Opcode.RETURN, None, [Variable("result_0")]),
             ],
         )
@@ -531,8 +532,8 @@ class TestExpressionLowering(unittest.TestCase):
                 self.assertEqual(
                     program.functions[0].instructions,
                     [
-                        Instruction(opcode, Variable("t0"), [left, right]),
-                        Instruction(Opcode.RETURN, None, [Variable("t0")]),
+                        Instruction(opcode, Temporary(0), [left, right]),
+                        Instruction(Opcode.RETURN, None, [Temporary(0)]),
                     ],
                 )
 
@@ -542,10 +543,10 @@ class TestExpressionLowering(unittest.TestCase):
         self.assertEqual(
             program.functions[0].instructions,
             [
-                Instruction(Opcode.ADD, Variable("t0"), [Constant(2), Constant(3)]),
-                Instruction(Opcode.SUB, Variable("t1"), [Constant(8), Constant(4)]),
-                Instruction(Opcode.MUL, Variable("t2"), [Variable("t0"), Variable("t1")]),
-                Instruction(Opcode.RETURN, None, [Variable("t2")]),
+                Instruction(Opcode.ADD, Temporary(0), [Constant(2), Constant(3)]),
+                Instruction(Opcode.SUB, Temporary(1), [Constant(8), Constant(4)]),
+                Instruction(Opcode.MUL, Temporary(2), [Temporary(0), Temporary(1)]),
+                Instruction(Opcode.RETURN, None, [Temporary(2)]),
             ],
         )
 
@@ -558,7 +559,7 @@ class TestExpressionLowering(unittest.TestCase):
         )
         self.assertEqual(
             program.functions[0].instructions[1].operands,
-            [Variable("t0"), Constant(4)],
+            [Temporary(0), Constant(4)],
         )
 
     def test_operators_respect_precedence_in_runtime_expression(self):
@@ -567,11 +568,11 @@ class TestExpressionLowering(unittest.TestCase):
         self.assertEqual(
             program.functions[0].instructions,
             [
-                Instruction(Opcode.MUL, Variable("t0"), [Constant(3), Constant(4)]),
-                Instruction(Opcode.ADD, Variable("t1"), [Constant(2), Variable("t0")]),
-                Instruction(Opcode.DIV, Variable("t2"), [Constant(20), Constant(5)]),
-                Instruction(Opcode.SUB, Variable("t3"), [Variable("t1"), Variable("t2")]),
-                Instruction(Opcode.RETURN, None, [Variable("t3")]),
+                Instruction(Opcode.MUL, Temporary(0), [Constant(3), Constant(4)]),
+                Instruction(Opcode.ADD, Temporary(1), [Constant(2), Temporary(0)]),
+                Instruction(Opcode.DIV, Temporary(2), [Constant(20), Constant(5)]),
+                Instruction(Opcode.SUB, Temporary(3), [Temporary(1), Temporary(2)]),
+                Instruction(Opcode.RETURN, None, [Temporary(3)]),
             ],
         )
 
@@ -584,11 +585,11 @@ class TestExpressionLowering(unittest.TestCase):
         )
         self.assertEqual(
             program.functions[0].instructions[1].operands,
-            [Variable("t0"), Constant(3)],
+            [Temporary(0), Constant(3)],
         )
         self.assertEqual(
             program.functions[0].instructions[3].operands,
-            [Variable("t2"), Constant(2)],
+            [Temporary(2), Constant(2)],
         )
 
     def test_noncommutative_operations_keep_left_and_right_operands_in_order(self):
@@ -596,7 +597,7 @@ class TestExpressionLowering(unittest.TestCase):
         instructions = program.functions[0].instructions
 
         self.assertEqual(instructions[0].operands, [Constant(5), Constant(2)])
-        self.assertEqual(instructions[1].operands, [Constant(17), Variable("t0")])
+        self.assertEqual(instructions[1].operands, [Constant(17), Temporary(0)])
 
     def test_runtime_arithmetic_is_not_evaluated_as_a_constant(self):
         program = compile_source(
@@ -608,9 +609,9 @@ class TestExpressionLowering(unittest.TestCase):
         self.assertEqual(
             program.functions[0].instructions,
             [
-                Instruction(Opcode.MUL, Variable("t0"), [Variable("global_0"), Constant(3)]),
-                Instruction(Opcode.ADD, Variable("t1"), [Variable("t0"), Constant(2)]),
-                Instruction(Opcode.RETURN, None, [Variable("t1")]),
+                Instruction(Opcode.MUL, Temporary(0), [Variable("global_0"), Constant(3)]),
+                Instruction(Opcode.ADD, Temporary(1), [Temporary(0), Constant(2)]),
+                Instruction(Opcode.RETURN, None, [Temporary(1)]),
             ],
         )
 
@@ -658,7 +659,7 @@ class TestReturnLowering(unittest.TestCase):
         )
         self.assertIsNone(program.functions[0].instructions[-1].destination)
         self.assertEqual(
-            program.functions[0].instructions[-1].operands, [Variable("t1")]
+            program.functions[0].instructions[-1].operands, [Temporary(1)]
         )
 
     def test_explicit_void_return_has_no_destination_or_operands(self):
@@ -793,9 +794,11 @@ class TestSymbolIdentityAndScope(unittest.TestCase):
 
         temporary = program.functions[0].instructions[1].destination
         declared = program.functions[0].instructions[0].destination
-        self.assertEqual(temporary, Variable("t0"))
+        self.assertEqual(temporary, Temporary(0))
         self.assertEqual(declared, Variable("t0_0"))
         self.assertNotEqual(temporary, declared)
+        self.assertIsInstance(temporary, Temporary)
+        self.assertIsInstance(declared, Variable)
         self.assertEqual(
             program.functions[0].instructions[1].operands,
             [declared, Constant(2)],
@@ -814,8 +817,8 @@ class TestSymbolIdentityAndScope(unittest.TestCase):
         self.assertIsNot(first.functions, second.functions)
         self.assertIsNot(first_lower.symbol_map, second_lower.symbol_map)
         self.assertIsNot(first_lower.global_values, second_lower.global_values)
-        self.assertEqual(first.functions[0].instructions[0].destination, Variable("t0"))
-        self.assertEqual(second.functions[0].instructions[0].destination, Variable("t0"))
+        self.assertEqual(first.functions[0].instructions[0].destination, Temporary(0))
+        self.assertEqual(second.functions[0].instructions[0].destination, Temporary(0))
 
 
 class TestCompileTimeIntegerArithmetic(unittest.TestCase):

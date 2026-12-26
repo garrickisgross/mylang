@@ -1,3 +1,8 @@
+int base = 10
+
 fn main() -> int {
-    return 69
+    int x = base + 5
+    int y = x * (base - 2)
+    int z = y / 4
+    return z - 3
 }

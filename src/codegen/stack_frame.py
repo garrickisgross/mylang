@@ -1,21 +1,21 @@
-from lower.types import IRFunction
+from lower.types import IRFunction, Variable, Temporary
 
 class StackFrame:
     def __init__(self, fn: IRFunction):
         self.function = fn
-        self.offsets: dict[str, int] = {}
+        self.offsets: dict[Variable | Temporary, int] = {}
         self.current_offset = 0
         self.allocate_fn()
 
     def allocate_fn(self):
         for var in self.function.parameters:
-            self.allocate(var.name)
+            self.allocate(var)
 
         for instr in self.function.instructions:
             if instr.destination is not None:
-                self.allocate(instr.destination.name)
+                self.allocate(instr.destination)
 
-    def allocate(self, variable: str) -> int:
+    def allocate(self, variable: Variable | Temporary) -> int:
         if variable not in self.offsets:
             self.current_offset -= 8
             self.offsets[variable] = self.current_offset
@@ -23,7 +23,7 @@ class StackFrame:
         else:
             return self.offsets[variable]
 
-    def get_offset(self, variable: str) -> int:
+    def get_offset(self, variable: Variable | Temporary) -> int | None:
         return self.offsets.get(variable)
 
     def get_frame_size(self) -> int:

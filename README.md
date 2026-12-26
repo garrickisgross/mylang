@@ -37,6 +37,38 @@ letter = "a"..."z" | "A"..."Z"
 digit = "0"..."9"
 ```
 
+## Dependencies
+
+The compiler requires Python 3 and the FASM command-line assembler (`fasm`) on your `PATH`. It generates ELF64 executables for Linux.
+
+Install FASM using your distribution's package manager:
+
+```bash
+# Debian / Ubuntu
+sudo apt update
+sudo apt install fasm
+
+# Fedora
+sudo dnf install fasm
+
+# Arch Linux
+sudo pacman -S fasm
+```
+
+For other distributions, see the [official FASM downloads](https://flatassembler.net/download.php). Confirm that `fasm` is available:
+
+```bash
+command -v fasm
+```
+
+From the repository root, compile the example program:
+
+```bash
+python3 src/mylang.py testfiles/main.my
+```
+
+This writes the assembly to `build/asm/main.asm` and the executable to `build/bin/main`.
+
 ## Current Semantic Limitations
 
 - Global variables must be declared before they are referenced.

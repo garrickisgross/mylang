@@ -132,11 +132,12 @@ class FasmCodegen:
         if self.current_frame is None:
             raise CompilerError("No active stack frame.")
 
-        name = operand.name
-        offset = self.current_frame.get_offset(name)
+        offset = self.current_frame.get_offset(operand)
 
         if offset is not None:
             return f"[rbp{offset:+d}]"
+
+        name = operand.name
 
         if isinstance(operand, Variable):
             if name in self.global_names:
@@ -166,12 +167,8 @@ class FasmCodegen:
                 self.generate_copy(instruction)
             case Opcode.RETURN:
                 self.generate_return(instruction)
-            case Opcode.ADD:
-                self.generate_add(instruction)
-            case Opcode.SUB:
-                self.generate_sub(instruction)
-            case Opcode.MUL:
-                self.generate_mul(instruction)
+            case Opcode.ADD | Opcode.SUB | Opcode.MUL:
+                self.generate_binary_op(instruction)
             case Opcode.DIV:
                 self.generate_div(instruction)
             case _:
@@ -182,7 +179,7 @@ class FasmCodegen:
         if destination is None:
             raise CompilerError("No destination for copy")
 
-        if len(instruction.operands) > 1:
+        if len(instruction.operands) != 1:
             raise CompilerError("Too many operands for copy")
         
         source = instruction.operands[0]
@@ -192,6 +189,9 @@ class FasmCodegen:
         
 
     def generate_return(self, instruction: Instruction):
+        if instruction.destination is not None:
+            raise CompilerError("Return instructions cannot have destinations")
+
         if len(instruction.operands) == 1:
             operand = instruction.operands[0]
             self.load_operand(operand, "rax")
@@ -201,6 +201,55 @@ class FasmCodegen:
 
         else:
             raise CompilerError(f"Too many operands for return statement.")
+
+    def generate_binary_op(self, instruction: Instruction):
+        opcode = instruction.opcode
+        dest = instruction.destination
+
+        if dest is None:
+            raise CompilerError("No destination for operation.")
+
+        if len(instruction.operands) != 2:
+            raise CompilerError("Too many operands for binary expression operation.")
+
+        left_operand = instruction.operands[0]
+        right_operand = instruction.operands[1]
+
+        self.load_operand(left_operand, "rax")
+        self.load_operand(right_operand, "rcx")
+
+        match opcode:
+            case Opcode.MUL:
+                self.emit("  imul rax, rcx")
+            case Opcode.ADD:
+                self.emit("  add rax, rcx")
+            case Opcode.SUB:
+                self.emit("  sub rax, rcx")
+            case _:
+                raise CompilerError("Unknown Binary Opcode.")
+
+        self.store_operand(dest, "rax")
+
+    def generate_div(self, instruction: Instruction):
+        dest = instruction.destination
+
+        if dest is None:
+            raise CompilerError("No destination for operation.")
+
+        if len(instruction.operands) != 2:
+            raise CompilerError("Too many operands for binary expression operation.")
+
+        left_operand = instruction.operands[0]
+        right_operand = instruction.operands[1]
+
+        self.load_operand(left_operand, "rax")
+        self.load_operand(right_operand, "rcx")
+
+        self.emit("  cqo")
+        self.emit("  idiv rcx")
+
+        self.store_operand(dest, "rax")
+
 
 
 
