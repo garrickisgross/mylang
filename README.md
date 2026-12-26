@@ -1,5 +1,15 @@
 # Mylang: a simple language 
 
+## Example supported program
+
+```
+int x = 15
+
+fn main() -> int {
+    return x
+}
+```
+
 ## Current Language Spec
 ```
 program = { declaration | function }
