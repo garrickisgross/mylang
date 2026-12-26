@@ -752,6 +752,7 @@ class TestInternalCompilerErrorHandling(TestAnalyzer):
         invalid_type = PrimitiveType("invalid")
         main_symbol = Symbol(
             "function",
+            "main",
             FunctionType(parameter_types=(), return_type=invalid_type),
         )
         analyzer.global_scope.declare("main", main_symbol)

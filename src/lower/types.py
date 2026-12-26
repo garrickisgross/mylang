@@ -1,0 +1,52 @@
+from enum import Enum, auto
+from dataclasses import dataclass, field
+
+from semantics.types import Type
+
+class Opcode(Enum):
+    COPY = auto()
+    ADD = auto()
+    SUB = auto()
+    MUL = auto()
+    DIV = auto()
+    RETURN = auto()
+
+
+@dataclass
+class Constant:
+    value: int
+
+@dataclass
+class Variable:
+    value: str
+
+@dataclass
+class Temporary:
+    id: int
+
+Operand = Constant | Variable | Temporary
+
+
+@dataclass
+class Instruction:
+    opcode: Opcode
+    destination: Variable | Temporary | None
+    operands: list[Operand] = field(default_factory=list)
+
+
+@dataclass
+class IRGlobal:
+    variable: Variable
+    initializer: Constant
+
+@dataclass
+class IRFunction:
+    name: str
+    parameters: list[Variable]
+    return_type: Type
+    instructions: list[Instruction] = field(default_factory=list)
+
+@dataclass
+class IRProgram:
+    globals: list[IRGlobal] = field(default_factory=list)
+    functions: list[IRFunction] = field(default_factory=list)

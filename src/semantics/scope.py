@@ -3,8 +3,9 @@ from typing import Self
 from semantics.types import Type
 
 class Symbol:
-    def __init__(self, kind: str, data_type: Type):
+    def __init__(self, kind: str,name: str, data_type: Type):
         self.kind = kind
+        self.name = name
         self.data_type = data_type
 
 class Scope:

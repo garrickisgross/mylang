@@ -2,11 +2,7 @@ from semantics.scope import Scope, Symbol
 from parser.ast import ASTNode
 from semantics.types import INT, NONE, Type, FunctionType
 
-class SemanticError(Exception):
-    pass
-
-class CompilerError(Exception):
-    pass
+from errors import *
 
 
 
@@ -78,7 +74,7 @@ class Analyzer:
         if expression_type != data_type:
             raise SemanticError(f"Cannot initialize '{name}' of type '{data_type}' with  '{expression_type}'")
 
-        symbol = Symbol("variable", data_type)
+        symbol = Symbol("variable", name, data_type)
 
         success = self.current_scope.declare(name, symbol)
 
@@ -133,7 +129,7 @@ class Analyzer:
         for parameter in parameters_node.children:
             pm_type_node, pm_id_node = parameter.children
             Pm_type = self.resolve_type(pm_type_node)
-            symbol = Symbol("parameter", Pm_type)
+            symbol = Symbol("parameter", pm_id_node.value.value , Pm_type)
             parameter.resolved_type = Pm_type
             parameter.resolved_symbol = symbol
             parameter_types.append(Pm_type)
@@ -145,7 +141,7 @@ class Analyzer:
 
         function_type = FunctionType(tuple(parameter_types), return_type)
 
-        symbol = Symbol("function", function_type)
+        symbol = Symbol("function", name, function_type)
 
         if not self.current_scope.declare(name, symbol):
             raise SemanticError(f"Symbol already exists in current scope {name}")
