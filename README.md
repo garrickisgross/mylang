@@ -28,7 +28,11 @@ expression = term { ("+" | "-") term }
 
 term = factor { ("*" | "/") factor } 
 
-factor = identifier | number | "(" expression ")"
+factor = function_call | identifier | number | "(" expression ")"
+
+function_call = identifier "(" [arguments] ")"
+
+arguments = expression { "," expression }
 
 declaration = type identifier "=" expression
 

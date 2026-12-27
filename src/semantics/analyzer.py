@@ -86,9 +86,11 @@ class Analyzer:
 
     def visit_expression(self, node: ASTNode) -> Type:
         match node.type:
+
             case "literal":
                 node.resolved_type = INT
                 return INT
+            
             case "identifier":
                 symbol = self.current_scope.resolve(node.value.value)
                 if not symbol:
@@ -96,6 +98,7 @@ class Analyzer:
                 node.resolved_symbol = symbol
                 node.resolved_type = symbol.data_type
                 return symbol.data_type
+            
             case "binary_expression":
                 left, op, right = node.children
 
@@ -107,6 +110,10 @@ class Analyzer:
                     return left_type
                 else:
                     raise SemanticError("Type mismatch in expression.")
+                
+            case "function_call":
+                return self.visit_fn_call(node)
+            
             case _:
                 raise CompilerError("Unexpected Expression type.")
 
@@ -177,6 +184,46 @@ class Analyzer:
 
         if self.current_function.return_type != expression_type:
             raise SemanticError("Return Type mismatch in function")
+
+    def visit_fn_call(self, node: ASTNode) -> Type:
+        if self.current_function is None:
+            raise SemanticError("Function calls are not allowed in global initializers.")
+        
+        identifier_node, arguments_node = node.children
+
+        # ensure function exists in scope
+        name = identifier_node.value.value
+        symbol = self.current_scope.resolve(name)
+        if symbol is None:
+            raise SemanticError("Call to an undefined function.")
+
+        if not isinstance(symbol.data_type, FunctionType):
+            raise SemanticError("Attempt to call a non-function.")
+        
+        resolved_type = symbol.data_type.return_type
+
+        if resolved_type == NONE:
+            raise SemanticError(f"function {name} does not return a value.")
+
+        # ensure count of arguments match. 
+        if (a:= len(symbol.data_type.parameter_types)) != (b:= len(arguments_node.children)):
+            raise SemanticError(f"Mismatch in number of args: expected {a}, got {b}")
+
+        # ensure types of arguments match.
+        symbol_types = symbol.data_type.parameter_types
+        arg_types: list[Type] = []
+        for arg in arguments_node.children:
+            arg_types.append(self.visit_expression(arg))
+
+        arg_type_tuple = tuple(arg_types)
+        if symbol_types != arg_type_tuple:
+            raise SemanticError("Type mismatch in function call.")
+        
+
+        node.resolved_symbol = symbol
+        node.resolved_type = resolved_type
+
+        return resolved_type
 
     def enter_scope(self):
         new_scope = Scope(self.current_scope)

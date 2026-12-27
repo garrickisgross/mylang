@@ -45,6 +45,16 @@ def identifier(name: str) -> ASTNode:
     return ASTNode("identifier", token(TokenKind.IDENTIFIER, name))
 
 
+def function_call(name: str, arguments=None) -> ASTNode:
+    return ASTNode(
+        "function_call",
+        children=[
+            identifier(name),
+            ASTNode("arguments", children=arguments or []),
+        ],
+    )
+
+
 def operator(kind: TokenKind, value: str) -> ASTNode:
     return ASTNode("op", token(kind, value))
 
@@ -614,6 +624,291 @@ class TestExpressionLowering(unittest.TestCase):
                 Instruction(Opcode.RETURN, None, [Temporary(1)]),
             ],
         )
+
+
+class TestFunctionCallLowering(unittest.TestCase):
+    def test_zero_one_and_multiple_argument_calls_lower_with_ordered_operands(self):
+        program = compile_source(
+            "fn zero() -> int { return 0 } "
+            "fn unary(int value) -> int { return value } "
+            "fn combine(int first, int second, int third) -> int { return first } "
+            "fn main() -> int { "
+            "return zero() + unary(41) + combine(17, 3, 29) "
+            "}"
+        )
+
+        calls = [
+            instruction
+            for instruction in program.functions[-1].instructions
+            if instruction.opcode == Opcode.CALL
+        ]
+        self.assertEqual(
+            calls,
+            [
+                Instruction(Opcode.CALL, Temporary(0), [], callee="zero"),
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(1),
+                    [Constant(41)],
+                    callee="unary",
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(3),
+                    [Constant(17), Constant(3), Constant(29)],
+                    callee="combine",
+                ),
+            ],
+        )
+        self.assertTrue(all(isinstance(call.destination, Temporary) for call in calls))
+        self.assertEqual(
+            [type(operand) for call in calls for operand in call.operands],
+            [Constant, Constant, Constant, Constant],
+        )
+
+    def test_calls_lower_global_local_and_parameter_symbols_without_registering_functions(self):
+        source = (
+            "int global = 13 "
+            "fn consume(int first, int second, int third) -> int { return first } "
+            "fn apply(int parameter) -> int { "
+            "int local = 47 "
+            "return consume(global, local, parameter) "
+            "} "
+            "fn main() -> int { return apply(global) }"
+        )
+        ast = Analyzer(Parser(Lexer(source).tokenize()).parse()).analyze()
+        lower = Lower(ast)
+        program = lower.lower()
+
+        apply_instructions = next(
+            fn.instructions for fn in program.functions if fn.name == "apply"
+        )
+        apply_call = apply_instructions[1]
+        self.assertEqual(
+            apply_call,
+            Instruction(
+                Opcode.CALL,
+                Temporary(0),
+                [
+                    Variable("global_0"),
+                    Variable("local_5"),
+                    Variable("parameter_4"),
+                ],
+                callee="consume",
+            ),
+        )
+        main_call = program.functions[-1].instructions[0]
+        self.assertEqual(
+            main_call,
+            Instruction(
+                Opcode.CALL,
+                Temporary(1),
+                [Variable("global_0")],
+                callee="apply",
+            ),
+        )
+
+        function_symbols = [
+            node.resolved_symbol
+            for node in ast.children
+            if node.type == "function"
+        ]
+        for symbol in function_symbols:
+            self.assertNotIn(symbol, lower.symbol_map)
+
+    def test_call_destinations_flow_into_local_copy_and_return(self):
+        program = compile_source(
+            "fn fetch() -> int { return 23 } "
+            "fn main() -> int { int result = fetch() return fetch() }"
+        )
+
+        self.assertEqual(
+            program.functions[-1].instructions,
+            [
+                Instruction(Opcode.CALL, Temporary(0), [], callee="fetch"),
+                Instruction(
+                    Opcode.COPY,
+                    Variable("result_0"),
+                    [Temporary(0)],
+                ),
+                Instruction(Opcode.CALL, Temporary(1), [], callee="fetch"),
+                Instruction(Opcode.RETURN, None, [Temporary(1)]),
+            ],
+        )
+
+    def test_arithmetic_arguments_are_lowered_before_the_call(self):
+        program = compile_source(
+            "fn combine(int first, int second) -> int { return first } "
+            "fn main() -> int { return combine(8 + 3 * 2, 19 - 4) }"
+        )
+
+        self.assertEqual(
+            program.functions[-1].instructions,
+            [
+                Instruction(
+                    Opcode.MUL,
+                    Temporary(0),
+                    [Constant(3), Constant(2)],
+                ),
+                Instruction(
+                    Opcode.ADD,
+                    Temporary(1),
+                    [Constant(8), Temporary(0)],
+                ),
+                Instruction(
+                    Opcode.SUB,
+                    Temporary(2),
+                    [Constant(19), Constant(4)],
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(3),
+                    [Temporary(1), Temporary(2)],
+                    callee="combine",
+                ),
+                Instruction(Opcode.RETURN, None, [Temporary(3)]),
+            ],
+        )
+
+    def test_calls_on_both_sides_of_binary_expression_lower_in_order(self):
+        program = compile_source(
+            "fn left_value() -> int { return 37 } "
+            "fn right_value() -> int { return 12 } "
+            "fn main() -> int { return left_value() - right_value() }"
+        )
+
+        self.assertEqual(
+            program.functions[-1].instructions,
+            [
+                Instruction(
+                    Opcode.CALL, Temporary(0), [], callee="left_value"
+                ),
+                Instruction(
+                    Opcode.CALL, Temporary(1), [], callee="right_value"
+                ),
+                Instruction(
+                    Opcode.SUB,
+                    Temporary(2),
+                    [Temporary(0), Temporary(1)],
+                ),
+                Instruction(Opcode.RETURN, None, [Temporary(2)]),
+            ],
+        )
+
+    def test_nested_calls_emit_inner_first_left_to_right_with_unique_temporaries(self):
+        program = compile_source(
+            "fn leaf(int value) -> int { return value } "
+            "fn wrap(int value) -> int { return value } "
+            "fn combine(int first, int second) -> int { return first } "
+            "fn main() -> int { "
+            "return combine(leaf(17), wrap(wrap(leaf(5)))) "
+            "}"
+        )
+
+        instructions = program.functions[-1].instructions
+        calls = [instruction for instruction in instructions
+                 if instruction.opcode == Opcode.CALL]
+        self.assertEqual(
+            calls,
+            [
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(0),
+                    [Constant(17)],
+                    callee="leaf",
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(1),
+                    [Constant(5)],
+                    callee="leaf",
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(2),
+                    [Temporary(1)],
+                    callee="wrap",
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(3),
+                    [Temporary(2)],
+                    callee="wrap",
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(4),
+                    [Temporary(0), Temporary(3)],
+                    callee="combine",
+                ),
+            ],
+        )
+        self.assertEqual(
+            [call.destination.id for call in calls],
+            list(range(len(calls))),
+        )
+        self.assertEqual(
+            instructions[-1],
+            Instruction(Opcode.RETURN, None, [Temporary(4)]),
+        )
+
+    def test_recursive_call_is_emitted_in_its_own_function(self):
+        program = compile_source(
+            "fn recurse(int value) -> int { return recurse(value) } "
+            "fn main() -> int { return recurse(31) }"
+        )
+
+        recurse, main = program.functions
+        self.assertEqual(
+            recurse.instructions,
+            [
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(0),
+                    [Variable("value_0")],
+                    callee="recurse",
+                ),
+                Instruction(Opcode.RETURN, None, [Temporary(0)]),
+            ],
+        )
+        self.assertEqual(
+            main.instructions,
+            [
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(1),
+                    [Constant(31)],
+                    callee="recurse",
+                ),
+                Instruction(Opcode.RETURN, None, [Temporary(1)]),
+            ],
+        )
+
+    def test_unresolved_and_non_function_call_symbols_raise_compiler_error(self):
+        lower = Lower(ASTNode("root"))
+        with self.assertRaisesRegex(CompilerError, "Unresolved function call"):
+            lower.lower_expression(function_call("missing"))
+
+        non_function_call = function_call("not_callable")
+        non_function_call.resolved_symbol = Symbol(
+            "variable", "not_callable", INT
+        )
+        with self.assertRaisesRegex(CompilerError, "Expected function symbol"):
+            lower.lower_expression(non_function_call)
+
+    def test_function_call_is_not_a_compile_time_constant_expression(self):
+        lower = Lower(ASTNode("root"))
+
+        with self.assertRaisesRegex(CompilerError, "Invalid constant expression"):
+            lower.evaluate_constant_expression(function_call("constant"))
+
+    def test_non_call_instructions_default_to_no_callee(self):
+        instructions = (
+            Instruction(Opcode.COPY, Variable("value"), [Constant(3)]),
+            Instruction(Opcode.ADD, Temporary(0), [Constant(1), Constant(2)]),
+            Instruction(Opcode.RETURN, None, []),
+        )
+        self.assertTrue(all(instruction.callee is None for instruction in instructions))
 
 
 class TestReturnLowering(unittest.TestCase):

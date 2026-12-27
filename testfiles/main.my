@@ -1,8 +1,9 @@
-int base = 10
+fn subtract(int a, int b) -> int {
+    return a - b
+}
+
+int x = 69
 
 fn main() -> int {
-    int x = base + 5
-    int y = x * (base - 2)
-    int z = y / 4
-    return z - 3
+    return subtract(x, subtract(20, 10))
 }

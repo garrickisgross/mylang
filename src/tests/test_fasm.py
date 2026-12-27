@@ -12,7 +12,7 @@ SRC_ROOT = REPOSITORY_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-from codegen.fasm import FasmCodegen
+from codegen.fasm_codegen import FasmCodegen
 from codegen.stack_frame import StackFrame
 from errors import CompilerError
 from lexer.lexer import Lexer
@@ -130,6 +130,22 @@ class TestStackFrame(unittest.TestCase):
         self.assertEqual(frame.get_offset(Temporary(0)), -8)
         self.assertEqual(frame.get_frame_size(), 8)
 
+    def test_call_destinations_allocate_once_and_function_labels_do_not(self):
+        first = self.frame(instructions=[
+            Instruction(Opcode.CALL, Temporary(0), [], callee="callee"),
+            Instruction(Opcode.CALL, Temporary(0), [], callee="callee"),
+        ])
+        second = self.frame(instructions=[
+            Instruction(Opcode.CALL, Temporary(1), [], callee="other"),
+        ])
+
+        self.assertEqual(first.get_offset(Temporary(0)), -8)
+        self.assertEqual(first.get_frame_size(), 8)
+        self.assertIsNone(first.get_offset(Variable("callee")))
+        self.assertEqual(set(first.offsets), {Temporary(0)})
+        self.assertEqual(second.get_offset(Temporary(1)), -8)
+        self.assertEqual(second.get_frame_size(), 8)
+
     def test_distinct_variables_and_temporaries_get_distinct_slots(self):
         frame = self.frame(
             instructions=[
@@ -239,7 +255,10 @@ class TestFasmExecutableStructure(unittest.TestCase):
         ]))
         self.assertIn("_start:", lines)
         main_call = next(i for i, line in enumerate(lines) if line == "_start:")
-        self.assertIn("  call main", lines[main_call + 1:main_call + 3])
+        self.assertIn(
+            "  call _mylang_fn_main",
+            lines[main_call + 1:main_call + 3],
+        )
         self.assertIn("  mov rax, 60", lines)
         self.assertIn("  syscall", lines)
 
@@ -261,7 +280,7 @@ class TestFasmExecutableStructure(unittest.TestCase):
             globals=[IRGlobal(Variable("answer"), Constant(42))],
             functions=[IRFunction("main", [], INT, [])],
         ))
-        self.assertIn("answer dq 42", lines)
+        self.assertIn("_mylang_global_answer dq 42", lines)
 
     def test_multiple_functions_and_globals_are_generated(self):
         program = IRProgram(
@@ -277,10 +296,10 @@ class TestFasmExecutableStructure(unittest.TestCase):
             ],
         )
         lines = generate(program)
-        self.assertIn("helper:", lines)
-        self.assertIn("main:", lines)
-        self.assertIn("a dq 1", lines)
-        self.assertIn("b dq 2", lines)
+        self.assertIn("_mylang_fn_helper:", lines)
+        self.assertIn("_mylang_fn_main:", lines)
+        self.assertIn("_mylang_global_a dq 1", lines)
+        self.assertIn("_mylang_global_b dq 2", lines)
 
     def test_missing_main_raises_compiler_error(self):
         with self.assertRaises(CompilerError):
@@ -318,7 +337,7 @@ class TestFasmFunctionsAndParameters(unittest.TestCase):
                 Instruction(Opcode.RETURN, None, [Constant(0)])
             ]),
         ]))
-        self.assertIn("worker:", lines)
+        self.assertIn("_mylang_fn_worker:", lines)
 
     def test_prologue_and_epilogue_are_generated(self):
         lines = generate(IRProgram(functions=[
@@ -478,7 +497,10 @@ class TestFasmOperandResolution(unittest.TestCase):
             fn,
             globals=[IRGlobal(Variable("global"), Constant(42))],
         )
-        self.assertEqual(codegen.resolve_operand(Variable("global")), "[global]")
+        self.assertEqual(
+            codegen.resolve_operand(Variable("global")),
+            "[_mylang_global_global]",
+        )
 
     def test_unknown_variable_raises_compiler_error(self):
         codegen = self.codegen_with_frame(IRFunction("main", [], INT, []))
@@ -688,6 +710,228 @@ class TestFasmInstructions(unittest.TestCase):
             codegen.generate_instruction(fn.instructions[0])
 
 
+class TestFasmCallGeneration(unittest.TestCase):
+    def codegen_with_frame(self, fn: IRFunction, globals=None) -> FasmCodegen:
+        codegen = FasmCodegen(
+            IRProgram(globals=globals or [], functions=[fn])
+        )
+        codegen.current_frame = StackFrame(fn)
+        return codegen
+
+    def test_calls_load_zero_one_multiple_and_six_arguments_in_register_order(self):
+        registers = ("rdi", "rsi", "rdx", "rcx", "r8", "r9")
+        for count in (0, 1, 3, 6):
+            with self.subTest(argument_count=count):
+                operands = [Constant(value) for value in (71, 23, 49, 8, 37, 16)[:count]]
+                instruction = Instruction(
+                    Opcode.CALL,
+                    Temporary(0),
+                    operands,
+                    callee=f"target_{count}",
+                )
+                fn = IRFunction("caller", [], INT, [instruction])
+                codegen = self.codegen_with_frame(fn)
+
+                codegen.generate_instruction(instruction)
+
+                expected = [
+                    f"  mov {register}, {operand.value}"
+                    for register, operand in zip(registers, operands)
+                ]
+                expected.extend([
+                    f"  call _mylang_fn_target_{count}",
+                    "  mov [rbp-8], rax",
+                ])
+                self.assertEqual(codegen.lines, expected)
+                self.assertIsInstance(instruction.destination, Temporary)
+                self.assertNotIn("  push rbp", codegen.lines)
+                self.assertNotIn("  ret", codegen.lines)
+
+    def test_mixed_call_operands_resolve_to_their_stack_and_global_addresses(self):
+        global_variable = Variable("shared")
+        parameter = Variable("parameter")
+        local = Variable("local")
+        arithmetic_result = Temporary(0)
+        first_call_result = Temporary(1)
+        call_destination = Temporary(2)
+        worker = IRFunction(
+            "worker",
+            [parameter],
+            INT,
+            [
+                Instruction(Opcode.COPY, local, [Constant(53)]),
+                Instruction(
+                    Opcode.ADD,
+                    arithmetic_result,
+                    [Constant(7), Constant(4)],
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    first_call_result,
+                    [Constant(29)],
+                    callee="seed",
+                ),
+                Instruction(
+                    Opcode.CALL,
+                    call_destination,
+                    [
+                        local,
+                        global_variable,
+                        parameter,
+                        arithmetic_result,
+                        first_call_result,
+                        Constant(11),
+                    ],
+                    callee="consume",
+                ),
+                Instruction(Opcode.RETURN, None, [call_destination]),
+            ],
+        )
+        program = IRProgram(
+            globals=[IRGlobal(global_variable, Constant(61))],
+            functions=[
+                worker,
+                IRFunction("main", [], INT, [
+                    Instruction(Opcode.RETURN, None, [Constant(0)])
+                ]),
+            ],
+        )
+        lines = generate(program)
+        consume_call = lines.index("  call _mylang_fn_consume")
+
+        self.assertEqual(
+            lines[consume_call - 6:consume_call],
+            [
+                "  mov rdi, [rbp-16]",
+                "  mov rsi, [_mylang_global_shared]",
+                "  mov rdx, [rbp-8]",
+                "  mov rcx, [rbp-24]",
+                "  mov r8, [rbp-32]",
+                "  mov r9, 11",
+            ],
+        )
+        self.assertEqual(lines[consume_call + 1], "  mov [rbp-40], rax")
+        seed_call = lines.index("  call _mylang_fn_seed")
+        self.assertEqual(lines[seed_call + 1], "  mov [rbp-32], rax")
+        self.assertLess(seed_call + 1, consume_call - 2)
+
+    def test_variable_call_destination_is_stored_and_reloaded_from_same_slot(self):
+        destination = Variable("result")
+        instruction = Instruction(
+            Opcode.CALL,
+            destination,
+            [],
+            callee="fetch",
+        )
+        fn = IRFunction(
+            "main",
+            [],
+            INT,
+            [
+                instruction,
+                Instruction(Opcode.RETURN, None, [destination]),
+            ],
+        )
+
+        lines = generate(IRProgram(functions=[fn]))
+        call = lines.index("  call _mylang_fn_fetch")
+        self.assertEqual(
+            lines[call + 1:call + 3],
+            ["  mov [rbp-8], rax", "  mov rax, [rbp-8]"],
+        )
+
+    def test_call_frame_is_aligned_before_call_for_odd_and_even_slot_counts(self):
+        for slots in (1, 2, 3):
+            with self.subTest(slots=slots):
+                instructions = [
+                    Instruction(
+                        Opcode.COPY,
+                        Variable(f"local_{index}"),
+                        [Constant(index)],
+                    )
+                    for index in range(slots - 1)
+                ]
+                instructions.extend([
+                    Instruction(
+                        Opcode.CALL,
+                        Temporary(0),
+                        [],
+                        callee="callee",
+                    ),
+                    Instruction(Opcode.RETURN, None, [Temporary(0)]),
+                ])
+                fn = IRFunction("main", [], INT, instructions)
+                frame = StackFrame(fn)
+                lines = generate(IRProgram(functions=[fn]))
+                call = lines.index("  call _mylang_fn_callee")
+
+                self.assertEqual(frame.get_frame_size(), slots * 8)
+                self.assertEqual(frame.get_aligned_frame_size() % 16, 0)
+                self.assertLess(lines.index("  push rbp"), call)
+                self.assertLess(lines.index("  mov rbp, rsp"), call)
+                if frame.get_aligned_frame_size():
+                    self.assertLess(
+                        lines.index(
+                            f"  sub rsp, {frame.get_aligned_frame_size()}"
+                        ),
+                        call,
+                    )
+
+    def test_call_validation_rejects_missing_callee_destination_and_excess_arguments(self):
+        codegen = FasmCodegen(IRProgram())
+        with self.assertRaisesRegex(CompilerError, "No function to call"):
+            codegen.generate_call(
+                Instruction(Opcode.CALL, Temporary(0), [])
+            )
+        with self.assertRaisesRegex(CompilerError, "No destination"):
+            codegen.generate_call(
+                Instruction(Opcode.CALL, None, [], callee="target")
+            )
+        with self.assertRaisesRegex(CompilerError, "more than 6 parameters"):
+            codegen.generate_call(
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(0),
+                    [Constant(index) for index in range(7)],
+                    callee="target",
+                )
+            )
+
+    def test_call_validation_rejects_unresolved_arguments_and_invalid_destinations(self):
+        fn = IRFunction("caller", [], INT, [])
+        codegen = self.codegen_with_frame(fn)
+        with self.assertRaisesRegex(CompilerError, "Unable to resolve operand"):
+            codegen.generate_call(
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(0),
+                    [Variable("missing")],
+                    callee="target",
+                )
+            )
+        with self.assertRaisesRegex(CompilerError, "Invalid store destination"):
+            codegen.generate_call(
+                Instruction(
+                    Opcode.CALL,
+                    Constant(1),
+                    [],
+                    callee="target",
+                )
+            )
+
+    def test_valid_stack_destination_requires_an_active_function(self):
+        codegen = FasmCodegen(IRProgram())
+        with self.assertRaisesRegex(CompilerError, "No active stack frame"):
+            codegen.generate_call(
+                Instruction(
+                    Opcode.CALL,
+                    Temporary(0),
+                    [],
+                    callee="target",
+                )
+            )
+
+
 def checked_exit_status(returncode: int) -> int:
     if returncode < 0:
         raise AssertionError(
@@ -845,6 +1089,28 @@ class TestNativeExecution(unittest.TestCase):
             + self.integer_main("42")
         ), 42)
 
+    def test_function_named_rax_compiles_and_executes(self):
+        source = (
+            "fn rax() -> int { return 47 } "
+            "fn main() -> int { return rax() }"
+        )
+        self.assertEqual(self.compile_and_run(source), 47)
+
+    def test_function_named_start_does_not_conflict_with_entry_point(self):
+        source = (
+            "fn _start() -> int { return 38 } "
+            "fn main() -> int { return _start() }"
+        )
+        self.assertEqual(self.compile_and_run(source), 38)
+
+    def test_global_and_function_labels_remain_distinct_after_lowering(self):
+        source = (
+            "int global = 10 "
+            "fn global_0() -> int { return 32 } "
+            "fn main() -> int { return global + global_0() }"
+        )
+        self.assertEqual(self.compile_and_run(source), 42)
+
     def test_compile_time_and_runtime_signed_division_consistency(self):
         compiled = self.compile_and_run(
             "int compiled = (0 - 17) / 5 "
@@ -855,6 +1121,109 @@ class TestNativeExecution(unittest.TestCase):
         )
         self.assertEqual(compiled, runtime)
         self.assertEqual(compiled, 7)
+
+    def test_zero_argument_function_call(self):
+        source = (
+            "fn answer() -> int { return 42 } "
+            "fn main() -> int { return answer() }"
+        )
+        self.assertEqual(self.compile_and_run(source), 42)
+
+    def test_one_argument_function_call(self):
+        source = (
+            "fn increase(int value) -> int { return value + 9 } "
+            "fn main() -> int { return increase(32) }"
+        )
+        self.assertEqual(self.compile_and_run(source), 41)
+
+    def test_two_argument_subtraction_preserves_argument_order(self):
+        source = (
+            "fn subtract(int a, int b) -> int { return a - b } "
+            "fn main() -> int { return subtract(69, 10) }"
+        )
+        self.assertEqual(self.compile_and_run(source), 59)
+
+    def test_six_argument_call_uses_all_argument_registers(self):
+        source = (
+            "fn weighted(int a, int b, int c, int d, int e, int f) -> int { "
+            "return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 "
+            "} "
+            "fn main() -> int { return weighted(1, 2, 3, 4, 5, 6) }"
+        )
+        self.assertEqual(self.compile_and_run(source), 91)
+
+    def test_local_and_global_arguments_survive_calling_function(self):
+        source = (
+            "int global = 10 "
+            "fn subtract(int a, int b) -> int { return a - b } "
+            "fn main() -> int { "
+            "int local = 69 int saved = 40 "
+            "int result = subtract(local, global) "
+            "return saved + result + local - 69 "
+            "}"
+        )
+        self.assertEqual(self.compile_and_run(source), 99)
+
+    def test_arithmetic_expressions_are_evaluated_as_call_arguments(self):
+        source = (
+            "fn subtract(int a, int b) -> int { return a - b } "
+            "fn main() -> int { return subtract(100 - 31, 7 * 3) }"
+        )
+        self.assertEqual(self.compile_and_run(source), 48)
+
+    def test_nested_function_calls_preserve_inner_results(self):
+        source = (
+            "fn subtract(int a, int b) -> int { return a - b } "
+            "fn main() -> int { return subtract(20, subtract(9, 4)) }"
+        )
+        self.assertEqual(self.compile_and_run(source), 15)
+
+    def test_multiple_sequential_calls_to_different_functions(self):
+        source = (
+            "fn add(int a, int b) -> int { return a + b } "
+            "fn subtract(int a, int b) -> int { return a - b } "
+            "fn main() -> int { "
+            "int first = add(19, 2) "
+            "int second = subtract(50, 13) "
+            "return first + second "
+            "}"
+        )
+        self.assertEqual(self.compile_and_run(source), 58)
+
+    def test_arithmetic_expression_can_contain_multiple_function_calls(self):
+        source = (
+            "fn base() -> int { return 11 } "
+            "fn scale() -> int { return 7 } "
+            "fn offset() -> int { return 2 } "
+            "fn main() -> int { return base() + scale() * 3 - offset() }"
+        )
+        self.assertEqual(self.compile_and_run(source), 30)
+
+    def test_function_can_call_another_function_with_its_parameters(self):
+        source = (
+            "fn subtract(int a, int b) -> int { return a - b } "
+            "fn outer(int left, int right) -> int { "
+            "return subtract(left, right) "
+            "} "
+            "fn main() -> int { return outer(64, 5) }"
+        )
+        self.assertEqual(self.compile_and_run(source), 59)
+
+    def test_signed_arithmetic_and_division_inside_called_function(self):
+        source = (
+            "fn calculate(int left, int right) -> int { "
+            "return (left - right) / 5 "
+            "} "
+            "fn main() -> int { return calculate(3, 20) }"
+        )
+        self.assertEqual(self.compile_and_run(source), 253)
+
+    def test_none_main_can_call_function_in_local_initializer(self):
+        source = (
+            "fn answer() -> int { return 73 } "
+            "fn main() -> none { int ignored = answer() }"
+        )
+        self.assertEqual(self.compile_and_run(source), 0)
 
     def test_specific_global_local_regression(self):
         source = """

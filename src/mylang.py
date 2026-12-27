@@ -7,7 +7,7 @@ from parser.parser import Parser
 from semantics.analyzer import Analyzer
 from lower.lower import Lower
 from printer.ir import IRPrinter
-from codegen.fasm import FasmCodegen
+from codegen.fasm_codegen import FasmCodegen
 from assembler.fasm import assemble
 
 
