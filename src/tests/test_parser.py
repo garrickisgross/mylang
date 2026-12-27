@@ -67,6 +67,17 @@ class TestParser(TestCase):
         )
 
     @classmethod
+    def function_call_node(cls, name: str, arguments):
+        return (
+            "function_call",
+            None,
+            [
+                cls.id_node(name),
+                ("arguments", None, arguments),
+            ],
+        )
+
+    @classmethod
     def declaration_node(cls, name: str, expression, type_value: str = "int"):
         return (
             "declaration",
@@ -426,6 +437,281 @@ class TestArithmeticExpressions(TestParser):
                     self.parse(f"int result = {expression}")
 
 
+class TestFunctionCalls(TestParser):
+    def test_calls_with_zero_one_and_multiple_arguments_preserve_ast_shape(self):
+        self.assert_ast(
+            self.parse(
+                "int zero = zero() "
+                "int one = one(1) "
+                "int many = many(1, 2, 3)"
+            ),
+            "root",
+            children=[
+                self.declaration_node(
+                    "zero", self.function_call_node("zero", [])
+                ),
+                self.declaration_node(
+                    "one",
+                    self.function_call_node("one", [self.literal_node("1")]),
+                ),
+                self.declaration_node(
+                    "many",
+                    self.function_call_node(
+                        "many",
+                        [
+                            self.literal_node("1"),
+                            self.literal_node("2"),
+                            self.literal_node("3"),
+                        ],
+                    ),
+                ),
+            ],
+        )
+
+    def test_identifiers_arithmetic_and_parenthesized_expressions_are_arguments(self):
+        self.assert_ast(
+            self.parse(
+                "fn main() -> int { "
+                "return combine(first, second, 1 + 2, (3 + 4), 5 * 6) "
+                "}"
+            ),
+            "root",
+            children=[
+                self.function_node(
+                    "main",
+                    [],
+                    "int",
+                    [
+                        self.return_node(
+                            self.function_call_node(
+                                "combine",
+                                [
+                                    self.id_node("first"),
+                                    self.id_node("second"),
+                                    self.binary_node(
+                                        self.literal_node("1"),
+                                        "+",
+                                        self.literal_node("2"),
+                                    ),
+                                    self.binary_node(
+                                        self.literal_node("3"),
+                                        "+",
+                                        self.literal_node("4"),
+                                    ),
+                                    self.binary_node(
+                                        self.literal_node("5"),
+                                        "*",
+                                        self.literal_node("6"),
+                                    ),
+                                ],
+                            )
+                        )
+                    ],
+                )
+            ],
+        )
+
+    def test_nested_function_calls_and_multiple_nested_arguments(self):
+        self.assert_ast(
+            self.parse(
+                "fn main() -> int { "
+                "return outer(inner(1), combine(left(), right(2, 3))) "
+                "}"
+            ),
+            "root",
+            children=[
+                self.function_node(
+                    "main",
+                    [],
+                    "int",
+                    [
+                        self.return_node(
+                            self.function_call_node(
+                                "outer",
+                                [
+                                    self.function_call_node(
+                                        "inner", [self.literal_node("1")]
+                                    ),
+                                    self.function_call_node(
+                                        "combine",
+                                        [
+                                            self.function_call_node("left", []),
+                                            self.function_call_node(
+                                                "right",
+                                                [
+                                                    self.literal_node("2"),
+                                                    self.literal_node("3"),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            )
+                        )
+                    ],
+                )
+            ],
+        )
+
+    def test_calls_are_accepted_in_global_and_local_initializers_and_returns(self):
+        self.assert_ast(
+            self.parse(
+                "int global = initialize(1) "
+                "fn main() -> int { "
+                "int local = transform(global) "
+                "return finish(local) "
+                "}"
+            ),
+            "root",
+            children=[
+                self.declaration_node(
+                    "global",
+                    self.function_call_node(
+                        "initialize", [self.literal_node("1")]
+                    ),
+                ),
+                self.function_node(
+                    "main",
+                    [],
+                    "int",
+                    [
+                        self.declaration_node(
+                            "local",
+                            self.function_call_node(
+                                "transform", [self.id_node("global")]
+                            ),
+                        ),
+                        self.return_node(
+                            self.function_call_node(
+                                "finish", [self.id_node("local")]
+                            )
+                        ),
+                    ],
+                ),
+            ],
+        )
+
+    def test_calls_bind_as_factors_in_arithmetic_expressions(self):
+        cases = (
+            (
+                "add(1, 2) + 3",
+                self.binary_node(
+                    self.function_call_node(
+                        "add",
+                        [self.literal_node("1"), self.literal_node("2")],
+                    ),
+                    "+",
+                    self.literal_node("3"),
+                ),
+            ),
+            (
+                "3 + add(1, 2)",
+                self.binary_node(
+                    self.literal_node("3"),
+                    "+",
+                    self.function_call_node(
+                        "add",
+                        [self.literal_node("1"), self.literal_node("2")],
+                    ),
+                ),
+            ),
+            (
+                "add(1, 2) * 3",
+                self.binary_node(
+                    self.function_call_node(
+                        "add",
+                        [self.literal_node("1"), self.literal_node("2")],
+                    ),
+                    "*",
+                    self.literal_node("3"),
+                ),
+            ),
+            (
+                "add(1, 2) + multiply(3, 4)",
+                self.binary_node(
+                    self.function_call_node(
+                        "add",
+                        [self.literal_node("1"), self.literal_node("2")],
+                    ),
+                    "+",
+                    self.function_call_node(
+                        "multiply",
+                        [self.literal_node("3"), self.literal_node("4")],
+                    ),
+                ),
+            ),
+            (
+                "add(1 + 2, 3 * 4)",
+                self.function_call_node(
+                    "add",
+                    [
+                        self.binary_node(
+                            self.literal_node("1"),
+                            "+",
+                            self.literal_node("2"),
+                        ),
+                        self.binary_node(
+                            self.literal_node("3"),
+                            "*",
+                            self.literal_node("4"),
+                        ),
+                    ],
+                ),
+            ),
+        )
+        for expression, expected in cases:
+            with self.subTest(expression=expression):
+                self.assert_ast(
+                    self.parse(f"int result = {expression}"),
+                    "root",
+                    children=[self.declaration_node("result", expected)],
+                )
+
+    def test_ordinary_identifier_still_parses_as_an_expression_factor(self):
+        self.assert_ast(
+            self.parse(
+                "fn main() -> int { return value + increment(1) }"
+            ),
+            "root",
+            children=[
+                self.function_node(
+                    "main",
+                    [],
+                    "int",
+                    [
+                        self.return_node(
+                            self.binary_node(
+                                self.id_node("value"),
+                                "+",
+                                self.function_call_node(
+                                    "increment", [self.literal_node("1")]
+                                ),
+                            )
+                        )
+                    ],
+                )
+            ],
+        )
+
+    def test_malformed_function_calls_raise_syntax_error(self):
+        for expression in (
+            "foo(1",
+            "foo(,1)",
+            "foo(1,)",
+            "foo(1,,2)",
+            "foo(1 2)",
+            "foo(1 +)",
+        ):
+            with self.subTest(expression=expression):
+                self.assert_syntax_error(f"int result = {expression}")
+
+    def test_function_call_standalone_statement_is_not_supported(self):
+        self.assert_syntax_error(
+            "fn main() -> none { foo(1) }",
+            "Expected return statement or declaration",
+        )
+
+
 class TestFunctionDeclarations(TestParser):
     def test_function_without_parameters_has_empty_parameters_node(self):
         self.assert_ast(
@@ -715,11 +1001,15 @@ class TestReturnStatements(TestParser):
 
 class TestParserUtilities(TestParser):
     def test_peek_does_not_consume_tokens_and_returns_none_past_boundary(self):
-        parser = Parser(self.tokenize("int"))
-        self.assertEqual(parser.peek(), self.token(TokenKind.INT, "int"))
+        parser = Parser(self.tokenize("foo(1)"))
+        self.assertEqual(
+            parser.peek(), self.token(TokenKind.IDENTIFIER, "foo")
+        )
+        self.assertEqual(
+            parser.peek(1), self.token(TokenKind.LPAREN, "(")
+        )
         self.assertEqual(parser.current, 0)
-        parser.current = len(parser.tokens)
-        self.assertIsNone(parser.peek())
+        self.assertIsNone(parser.peek(len(parser.tokens)))
 
     def test_previous_is_none_before_advance_and_returns_last_consumed_token(self):
         parser = Parser(self.tokenize("int value"))

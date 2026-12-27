@@ -85,9 +85,11 @@ class Parser:
         return node
 
     def parse_factor(self) -> ASTNode:
-        """factor = identifier | number | "(" expression ")"""
-
+        """factor = function_call | identifier | number | "(" expression ")" """        
         if self.check(TokenKind.IDENTIFIER):
+            next_token = self.peek(1)
+            if next_token is not None and next_token.kind == TokenKind.LPAREN:
+                return self.parse_fn_call()
             return self.parse_identifier()
         if self.check(TokenKind.NUMBER):
             return self.parse_int_literal()
@@ -121,6 +123,35 @@ class Parser:
         return ASTNode(
             "function",
             children=[identifier_node, parameters, return_type_node, block_node]
+        )
+
+    def parse_fn_call(self) -> ASTNode:
+        """function_call = identifier "(" [arguments] ")"""
+        identifier_node = self.parse_identifier()
+        self.consume(TokenKind.LPAREN, "Expected '(' after function identifier")
+        if not self.check(TokenKind.RPAREN):
+            arguments = self.parse_arguments()
+        else:
+            arguments = ASTNode("arguments")
+
+        self.consume(TokenKind.RPAREN, "Expected ')' after function call")
+
+        return ASTNode(
+            "function_call",
+            children=[identifier_node, arguments]
+        )
+
+    def parse_arguments(self) -> ASTNode:
+        """arguments = expression { "," expression }"""
+        arguments = []
+        arguments.append(self.parse_expression())
+
+        while self.match(TokenKind.COMMA):
+            arguments.append(self.parse_expression())
+
+        return ASTNode(
+            "arguments",
+            children=arguments
         )
 
     def parse_parameters(self) -> ASTNode:
@@ -195,9 +226,10 @@ class Parser:
         )
 
 
-    def peek(self) -> Token | None:
-        if self.current < len(self.tokens):
-            return self.tokens[self.current]
+    def peek(self, offset: int = 0) -> Token | None:
+        index = self.current + offset
+        if 0 <= index < len(self.tokens):
+            return self.tokens[index]
         return None
 
     def advance(self) -> Token | None:

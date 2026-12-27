@@ -9,6 +9,7 @@ class Opcode(Enum):
     SUB = auto()
     MUL = auto()
     DIV = auto()
+    CALL = auto()
     RETURN = auto()
 
 
@@ -40,7 +41,7 @@ class Instruction:
     opcode: Opcode
     destination: Variable | Temporary | None
     operands: list[Operand] = field(default_factory=list)
-
+    callee: str | None = None
 
 @dataclass
 class IRGlobal:

@@ -383,6 +383,264 @@ class TestFunctionDeclarations(TestAnalyzer):
         )
 
 
+class TestFunctionCalls(TestAnalyzer):
+    def test_previously_declared_functions_accept_zero_one_and_multiple_arguments(self):
+        ast, _ = self.analyze(
+            "fn zero() -> int { return 0 } "
+            "fn one(int value) -> int { return value } "
+            "fn many(int first, int second) -> int { return first + second } "
+            "fn main() -> int { return zero() + one(1) + many(2, 3) }"
+        )
+
+        calls = self.nodes(ast, "function_call")
+        self.assertEqual(
+            [call.children[0].value.value for call in calls],
+            ["zero", "one", "many"],
+        )
+        self.assertEqual(
+            [len(call.children[1].children) for call in calls],
+            [0, 1, 2],
+        )
+        for call in calls:
+            with self.subTest(function=call.children[0].value.value):
+                self.assertEqual(call.resolved_type, INT)
+                self.assertIsInstance(call.resolved_symbol.data_type, FunctionType)
+                self.assertTrue(
+                    all(
+                        argument.resolved_type == INT
+                        for argument in call.children[1].children
+                    )
+                )
+
+    def test_calls_annotate_function_signature_arguments_and_contexts(self):
+        ast, _ = self.analyze(
+            "int global = 4 "
+            "fn combine(int first, int second) -> int { return first + second } "
+            "fn apply(int parameter) -> int { "
+            "int local = combine(global, parameter + 1) "
+            "return combine(local, global) "
+            "} "
+            "fn main() -> int { return apply(global) }"
+        )
+
+        global_declaration = self.declaration(ast, "global")
+        combine_declaration = self.function(ast, "combine")
+        combine_symbol = combine_declaration.resolved_symbol
+        function_type = combine_symbol.data_type
+        self.assertIsInstance(function_type, FunctionType)
+        self.assertEqual(function_type.parameter_types, (INT, INT))
+        self.assertIs(function_type.return_type, INT)
+        self.assertEqual(combine_symbol.kind, "function")
+
+        apply_function = self.function(ast, "apply")
+        parameter = apply_function.children[1].children[0]
+        local_declaration = self.declaration(ast, "local")
+        local_call = local_declaration.children[2]
+        self.assertIs(local_call.resolved_symbol, combine_symbol)
+        self.assertEqual(local_call.resolved_symbol.kind, "function")
+        self.assertIs(local_call.resolved_symbol.data_type, function_type)
+        self.assertIs(local_call.resolved_type, INT)
+        self.assertIsNot(local_call.resolved_type, function_type)
+
+        global_argument, arithmetic_argument = local_call.children[1].children
+        self.assertIs(global_argument.resolved_type, INT)
+        self.assertIs(global_argument.resolved_symbol, global_declaration.resolved_symbol)
+        self.assertIs(arithmetic_argument.resolved_type, INT)
+        parameter_reference, literal = arithmetic_argument.children[0::2]
+        self.assertIs(parameter_reference.resolved_type, INT)
+        self.assertIs(parameter_reference.resolved_symbol, parameter.resolved_symbol)
+        self.assertIs(literal.resolved_type, INT)
+        self.assertIsNone(literal.resolved_symbol)
+
+        return_call = apply_function.children[3].children[1].children[0]
+        local_argument, second_global_argument = return_call.children[1].children
+        self.assertIs(return_call.resolved_symbol, combine_symbol)
+        self.assertIs(return_call.resolved_type, INT)
+        self.assertIs(local_argument.resolved_type, INT)
+        self.assertIs(
+            local_argument.resolved_symbol, local_declaration.resolved_symbol
+        )
+        self.assertIs(second_global_argument.resolved_type, INT)
+        self.assertIs(
+            second_global_argument.resolved_symbol,
+            global_declaration.resolved_symbol,
+        )
+
+        main_call = self.function(ast, "main").children[3].children[0].children[0]
+        self.assertIs(main_call.resolved_type, INT)
+        self.assertIs(main_call.children[1].children[0].resolved_symbol,
+                      global_declaration.resolved_symbol)
+
+    def test_nested_calls_in_binary_expressions_receive_annotations(self):
+        ast, _ = self.analyze(
+            "fn leaf(int value) -> int { return value } "
+            "fn wrap(int value) -> int { return value } "
+            "fn main() -> int { return wrap(leaf(1)) + leaf(wrap(2)) }"
+        )
+
+        leaf_symbol = self.function(ast, "leaf").resolved_symbol
+        wrap_symbol = self.function(ast, "wrap").resolved_symbol
+        main_expression = self.function(ast, "main").children[3].children[0].children[0]
+        self.assertEqual(main_expression.type, "binary_expression")
+        self.assertIs(main_expression.resolved_type, INT)
+        left_call, _, right_call = main_expression.children
+        self.assertIs(left_call.resolved_type, INT)
+        self.assertIs(left_call.resolved_symbol, wrap_symbol)
+        left_nested_call = left_call.children[1].children[0]
+        self.assertIs(left_nested_call.resolved_type, INT)
+        self.assertIs(left_nested_call.resolved_symbol, leaf_symbol)
+        self.assertIs(left_nested_call.children[1].children[0].resolved_type, INT)
+
+        self.assertIs(right_call.resolved_type, INT)
+        self.assertIs(right_call.resolved_symbol, leaf_symbol)
+        right_nested_call = right_call.children[1].children[0]
+        self.assertIs(right_nested_call.resolved_type, INT)
+        self.assertIs(right_nested_call.resolved_symbol, wrap_symbol)
+        self.assertIs(right_nested_call.children[1].children[0].resolved_type, INT)
+
+    def test_recursive_call_resolves_current_function_symbol(self):
+        ast, _ = self.analyze(
+            "fn recurse(int value) -> int { return recurse(value) } "
+            "fn main() -> int { return recurse(0) }"
+        )
+
+        recurse_symbol = self.function(ast, "recurse").resolved_symbol
+        recursive_call = self.function(ast, "recurse").children[3].children[0].children[0]
+        entry_call = self.function(ast, "main").children[3].children[0].children[0]
+        self.assertIs(recursive_call.resolved_symbol, recurse_symbol)
+        self.assertIs(entry_call.resolved_symbol, recurse_symbol)
+        self.assertIs(recursive_call.resolved_type, INT)
+
+    def test_call_to_undefined_function_raises_semantic_error(self):
+        self.assert_semantic_error(
+            "fn main() -> int { return missing() }",
+            "undefined function",
+        )
+
+    def test_variable_cannot_be_called_as_a_function(self):
+        self.assert_semantic_error(
+            "fn main() -> int { int target = 1 return target() }",
+            "non-function",
+        )
+
+    def test_parameter_cannot_be_called_as_a_function(self):
+        self.assert_semantic_error(
+            "fn invoke(int target) -> int { return target() } "
+            "fn main() -> int { return invoke(1) }",
+            "non-function",
+        )
+
+    def test_call_to_function_before_its_declaration_is_rejected(self):
+        self.assert_semantic_error(
+            "fn main() -> int { return later() } "
+            "fn later() -> int { return 1 }",
+            "undefined function",
+        )
+
+    def test_local_variable_shadows_function_for_call_resolution(self):
+        self.assert_semantic_error(
+            "fn target() -> int { return 1 } "
+            "fn main() -> int { int target = 0 return target() }",
+            "non-function",
+        )
+
+    def test_wrong_function_argument_counts_raise_semantic_error(self):
+        programs = (
+            (
+                "fn one(int value) -> int { return value } "
+                "fn main() -> int { return one() }"
+            ),
+            (
+                "fn one(int value) -> int { return value } "
+                "fn main() -> int { return one(1, 2) }"
+            ),
+            (
+                "fn zero() -> int { return 1 } "
+                "fn main() -> int { return zero(1) }"
+            ),
+        )
+        for source in programs:
+            with self.subTest(source=source):
+                self.assert_semantic_error(source, "Mismatch in number of args")
+
+    def test_invalid_identifiers_and_nested_argument_expressions_are_rejected(self):
+        programs = (
+            (
+                "fn value() -> int { return 1 } "
+                "fn take(int argument) -> int { return argument } "
+                "fn main() -> int { return take(value) }",
+                "Type mismatch in function call",
+            ),
+            (
+                "fn take(int argument) -> int { return argument } "
+                "fn main() -> int { return take(missing) }",
+                "Undefined Identifier 'missing'",
+            ),
+            (
+                "fn take(int argument) -> int { return argument } "
+                "fn main() -> int { return take(take(missing)) }",
+                "Undefined Identifier 'missing'",
+            ),
+        )
+        for source, message in programs:
+            with self.subTest(message=message):
+                self.assert_semantic_error(source, message)
+
+    def test_none_returning_calls_are_rejected_where_values_are_required(self):
+        programs = (
+            (
+                "fn nothing() -> none {} "
+                "fn main() -> none { int value = nothing() }"
+            ),
+            (
+                "fn nothing() -> none {} "
+                "fn main() -> none { int value = nothing() + 1 }"
+            ),
+            (
+                "fn nothing() -> none {} "
+                "fn take(int value) -> int { return value } "
+                "fn main() -> int { return take(nothing()) }"
+            ),
+            (
+                "fn nothing() -> none {} "
+                "fn main() -> none { return nothing() }"
+            ),
+        )
+
+        for source in programs:
+            with self.subTest(source=source):
+                self.assert_semantic_error(
+                    source, "does not return a value"
+                )
+
+    def test_function_calls_are_rejected_in_global_initializers(self):
+        programs = (
+            (
+                "fn value() -> int { return 1 } "
+                "int global = value() "
+                "fn main() -> int { return 0 }"
+            ),
+            (
+                "fn value() -> int { return 1 } "
+                "int global = 1 + value() "
+                "fn main() -> int { return 0 }"
+            ),
+        )
+        for source in programs:
+            with self.subTest(source=source):
+                self.assert_semantic_error(
+                    source, "not allowed in global initializers"
+                )
+
+    def test_constant_global_initializers_remain_valid(self):
+        ast, _ = self.analyze(
+            "int first = 2 int second = first + 3 "
+            "fn main() -> int { return second }"
+        )
+        self.assertIs(self.declaration(ast, "first").resolved_type, INT)
+        self.assertIs(self.declaration(ast, "second").resolved_type, INT)
+
+
 class TestReturnStatements(TestAnalyzer):
     def test_integer_function_returns_literal(self):
         self.analyze("fn main() -> int { return 1 }")

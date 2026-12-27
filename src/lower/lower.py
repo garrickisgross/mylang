@@ -149,6 +149,9 @@ class Lower:
 
                 return temp_var
 
+            case "function_call":
+                return self.lower_fn_call(ast)
+
             case _: 
                 raise CompilerError(f"Unexpected Expression Type: {ast.type}")
 
@@ -166,6 +169,34 @@ class Lower:
                 return Opcode.DIV
             case _:
                 raise CompilerError(f"Undefinded Opcode: {kind}")
+
+    def lower_fn_call(self, ast: ASTNode) -> Temporary:
+        symbol = ast.resolved_symbol
+
+        if symbol is None:
+            raise CompilerError("Unresolved function call.")
+
+        if not isinstance(symbol.data_type, FunctionType):
+            raise CompilerError("Expected function symbol.")
+
+        _ , argument_node = ast.children
+
+        operands = []
+        for arg in argument_node.children:
+            operands.append(self.lower_expression(arg))
+
+        temp_var = self.new_temp()
+
+        instr = Instruction(
+            Opcode.CALL,
+            temp_var,
+            operands,
+            callee=symbol.name
+        )
+
+        self.emit(instr)
+
+        return temp_var
 
     def lower_return_statement(self, ast: ASTNode):
         if ast.children:
