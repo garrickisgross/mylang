@@ -3,10 +3,14 @@
 ## Example supported program
 
 ```
-int x = 15
+fn subtract(int a, int b) -> int {
+    return a - b
+}
+
+int x = 69
 
 fn main() -> int {
-    return x
+    return subtract(x, subtract(20, 10))
 }
 ```
 
@@ -40,7 +44,7 @@ return_statement = "return" [ expression ]
 
 return_type = type | "none"
 
-type = "int"
+type = "int" | "bool"
 
 identifier = (letter | "_") { letter | digit | "_"}
 
